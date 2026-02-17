@@ -1,38 +1,31 @@
-name: Sync Emails to PocketBase
+name: Sync Emails to Convex
 
 on:
   schedule:
-    # Run every 6 hours
     - cron: '0 */6 * * *'
-  workflow_dispatch: # Allow manual trigger
+  workflow_dispatch:
 
 jobs:
   sync:
     runs-on: ubuntu-latest
-    
     steps:
     - uses: actions/checkout@v3
-    
+
     - name: Set up Python
       uses: actions/setup-python@v4
       with:
         python-version: '3.10'
-    
+
     - name: Install dependencies
-      run: |
-        pip install google-auth google-auth-oauthlib google-auth-httplib2
-        pip install google-api-python-client
-        pip install python-dateutil requests loguru
-    
+      run: pip install google-auth google-auth-oauthlib google-api-python-client python-dateutil httpx python-dotenv
+
     - name: Sync emails
       env:
         GMAIL_CREDENTIALS: ${{ secrets.GMAIL_CREDENTIALS }}
         GMAIL_TOKEN: ${{ secrets.GMAIL_TOKEN }}
-        PB_PASSWORD: ${{ secrets.PB_PASSWORD }}
+        CONVEX_URL: ${{ secrets.CONVEX_URL }}
       run: |
-        # Decode credentials from secrets
         echo "$GMAIL_CREDENTIALS" | base64 -d > credentials.json
         echo "$GMAIL_TOKEN" | base64 -d > token.pickle
-        
-        # Run sync
-        python scripts/sync_emails_to_pb_simple.py 1
+        export NEXT_PUBLIC_CONVEX_URL=$CONVEX_URL
+        python scripts/sync_emails_to_convex.py 1

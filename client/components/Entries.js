@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
-import debounce from 'lodash/debounce';
-import axios from 'axios';
+import { useQuery } from 'convex/react';
+import { api } from '../convex/_generated/api';
 import Fuse from 'fuse.js';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
@@ -41,10 +41,10 @@ function Entry({ title, created, link, isSelected, onRef }) {
   }
 
   return (
-    <a 
+    <a
       ref={onRef}
-      href={link} 
-      target="_blank" 
+      href={link}
+      target="_blank"
       className={`flex justify-between items-center py-4 border-b border-[#222] group transition-all duration-300 px-1 ${
         isSelected ? 'bg-[#222] text-white' : 'hover:bg-[#111]'
       }`}
@@ -56,126 +56,64 @@ function Entry({ title, created, link, isSelected, onRef }) {
 }
 
 export function Entries() {
-  const [entries, setEntries] = useState([]);
+  const rawLinks = useQuery(api.links.list);
   const [searchTerm, setSearchTerm] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [dadJoke, setDadJoke] = useState(dadJokes[Math.floor(Math.random() * dadJokes.length)]);
+  const [dadJoke, setDadJoke] = useState('');
+  useEffect(() => { setDadJoke(dadJokes[Math.floor(Math.random() * dadJokes.length)]); }, []);
   const [showRandom, setShowRandom] = useState(false);
   const [activeTab, setActiveTab] = useState('links');
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const searchInputRef = useRef(null);
-  
+
+  // Transform Convex docs to the shape the UI expects
+  const entries = useMemo(() => {
+    if (!rawLinks) return [];
+    return rawLinks.map(item => ({
+      url: item.link,
+      title: item.title || item.link,
+      date: item.ogdate || item._creationTime,
+    }));
+  }, [rawLinks]);
+
   // Initialize Fuse.js for fuzzy search
   const fuse = useMemo(() => {
     return new Fuse(entries, {
       keys: ['title', 'url'],
-      threshold: 0.6, // More permissive (0 = exact, 1 = very fuzzy)
+      threshold: 0.6,
       includeScore: true,
-      ignoreLocation: true, // Search anywhere in the string
+      ignoreLocation: true,
       minMatchCharLength: 2,
-      shouldSort: true, // Ensure results are sorted by relevance
+      shouldSort: true,
     });
   }, [entries]);
 
-  const fetchSearchResults = async (term) => {
-    setIsLoading(true);
-    setDadJoke(dadJokes[Math.floor(Math.random() * dadJokes.length)]);
-    try {
-      let allItems = [];
-      let page = 1;
-      let hasMore = true;
-      
-      // Fetch all pages to get all records
-      while (hasMore) {
-        const limit = 500;
-        const offset = (page - 1) * limit;
-        
-        const params = {
-          limit,
-          offset,
-          order: 'ogdate.desc.nullslast,created_at.desc'
-        };
-        
-        // Add search filter if term is provided
-        if (term) {
-          params.or = `title.ilike.*${term}*,link.ilike.*${term}*`;
-        }
-        
-        const { data } = await axios.get(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/links`, { 
-          params,
-          headers: {
-            'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-            'Authorization': `Bearer ${process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY}`
-          }
-        });
-        
-        allItems = [...allItems, ...data];
-        
-        // Check if there are more pages
-        hasMore = data.length === limit;
-        page++;
-        
-        // If searching, don't paginate
-        if (term) {
-          hasMore = false;
-        }
-      }
-      
-      // Transform Supabase response to match expected format
-      const transformedData = allItems.map(item => ({
-        url: item.link,
-        title: item.title || item.link, // Use link as title if title is empty
-        date: item.ogdate || item.created_at // Use ogdate if available, fallback to created_at
-      }));
-      
-      console.log(`API returned ${transformedData.length} total records for term: "${term}"`);
-      setEntries(transformedData);
-    } catch (error) {
-      console.error('Error fetching search results:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => { 
-    fetchSearchResults(''); 
-  }, []);
-
   const handleSearchChange = (e) => {
-    const term = e.target.value;
-    setSearchTerm(term);
+    setSearchTerm(e.target.value);
   };
-  
-  const debouncedFetch = debounce((term) => {
-    fetchSearchResults(term);
-  }, 300);
 
   // Use fuzzy search for better results
   const filteredEntries = useMemo(() => {
     if (!searchTerm) return entries;
-    
-    // Use Fuse.js for fuzzy search
     const results = fuse.search(searchTerm);
     return results.map(result => result.item);
   }, [searchTerm, fuse, entries]);
-  
+
   // Get random entries for discovery
   const randomEntries = useMemo(() => {
     if (entries.length === 0) return [];
     const shuffled = [...entries].sort(() => Math.random() - 0.5);
-    return shuffled.slice(0, 200); // Show many more random entries
+    return shuffled.slice(0, 200);
   }, [entries, showRandom]);
-  
+
   // Get rotating suggested searches from all entries
   const [suggestionIndex, setSuggestionIndex] = useState(0);
-  
+
   const suggestedSearches = useMemo(() => {
     const suggestions = new Set();
     const phrases = new Set();
-    
-    // Expanded list of common words to filter out
+
     const commonWords = new Set([
-      'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'from', 'as', 'is', 'was', 'are', 'been', 
+      'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'from', 'as', 'is', 'was', 'are', 'been',
       'have', 'has', 'had', 'will', 'would', 'could', 'should', 'may', 'might', 'must', 'can', 'does', 'did', 'https', 'http', 'www', 'com',
       'be', 'being', 'do', 'doing', 'go', 'going', 'make', 'making', 'know', 'knowing', 'think', 'thinking', 'see', 'seeing', 'come', 'coming',
       'want', 'use', 'using', 'find', 'finding', 'give', 'giving', 'tell', 'telling', 'work', 'working', 'call', 'calling', 'try', 'trying',
@@ -194,31 +132,24 @@ export function Entries() {
       'about', 'into', 'over', 'after', 'under', 'again', 'between', 'through', 'during', 'before', 'above', 'below',
       'org', 'net', 'edu', 'gov', 'pdf', 'html', 'github', 'youtube'
     ]);
-    
-    // Sample from all entries, not just visible ones
+
     const sampleSize = Math.min(entries.length, 100);
     const sampledEntries = [...entries]
       .sort(() => Math.random() - 0.5)
       .slice(0, sampleSize);
-    
+
     sampledEntries.forEach(entry => {
       const title = entry.title.toLowerCase();
-      
-      // Extract phrases (2-3 word combinations)
       const words = title.split(/[\s\-_\/]+/).filter(w => w.length > 2);
-      
-      // Get 2-word phrases
+
       for (let i = 0; i < words.length - 1; i++) {
         const phrase = `${words[i]} ${words[i + 1]}`;
         const phraseWords = phrase.split(' ');
-        
-        // Check if phrase contains at least one meaningful word
         if (phraseWords.some(w => w.length > 3 && !commonWords.has(w))) {
           phrases.add(phrase);
         }
       }
-      
-      // Get single meaningful words
+
       words.forEach(word => {
         const cleaned = word.replace(/[^a-z0-9]/g, '');
         if (cleaned.length > 4 && !commonWords.has(cleaned) && !cleaned.match(/^\d+$/)) {
@@ -226,84 +157,65 @@ export function Entries() {
         }
       });
     });
-    
-    // Combine phrases and single words
+
     const allSuggestions = [
-      ...Array.from(phrases).slice(0, 20),  // Limit phrases
-      ...Array.from(suggestions).slice(0, 20)  // Limit single words
-    ].sort(() => Math.random() - 0.5);  // Shuffle
-    
-    // Get rotating subset
+      ...Array.from(phrases).slice(0, 20),
+      ...Array.from(suggestions).slice(0, 20)
+    ].sort(() => Math.random() - 0.5);
+
     const startIdx = suggestionIndex % Math.max(1, allSuggestions.length - 5);
     return allSuggestions.slice(startIdx, startIdx + 5);
   }, [entries, suggestionIndex]);
-  
+
   // Rotate suggestions periodically
   useEffect(() => {
     const interval = setInterval(() => {
       setSuggestionIndex(prev => prev + 1);
-    }, 8000); // Change every 8 seconds
-    
+    }, 8000);
     return () => clearInterval(interval);
   }, []);
 
   const mlKeywords = ['rl ', 'ml ', 'ai ', 'llm', 'model', 'tech', 'sft', 'deepseek', 'cuda', 'agi', 'torch', 'training', 'agent', 'bert', 'gpu', 'llama', 'jax', 'transformer', 'reinforcement', 'gradient', 'tensor', 'neural', 'token', 'anthropic', 'machine learning', 'grpo', 'gpt', 'github', 'hugging', 'deepmind', 'attention', 'openai'];
-  
+
   const isMLRelated = (entry) => {
     const title = entry.title?.toLowerCase() || '';
-    const url = entry.url?.toLowerCase() || '';
-    return mlKeywords.some(keyword => title.includes(keyword)); // || url.includes(keyword));
+    return mlKeywords.some(keyword => title.includes(keyword));
   };
 
-  // Use random entries or filtered entries based on mode
   const displayEntries = showRandom ? randomEntries : filteredEntries;
-  
-  // Create disjoint sets of entries
-  // First priority: Arxiv entries
+
   const arxivEntries = displayEntries.filter(entry => entry.url?.toLowerCase().includes('arxiv'));
-  
-  // Second priority: ML entries (excluding any already in arxiv)
-  const mlEntries = displayEntries.filter(entry => 
-    !entry.url?.toLowerCase().includes('arxiv') && 
-    isMLRelated(entry)
+  const mlEntries = displayEntries.filter(entry =>
+    !entry.url?.toLowerCase().includes('arxiv') && isMLRelated(entry)
   );
-  
-  // Third priority: All other entries
-  const nonSpecialEntries = displayEntries.filter(entry => 
-    !entry.url?.toLowerCase().includes('arxiv') && 
-    !isMLRelated(entry)
+  const nonSpecialEntries = displayEntries.filter(entry =>
+    !entry.url?.toLowerCase().includes('arxiv') && !isMLRelated(entry)
   );
-  
+
   // Keyboard navigation effect
   useEffect(() => {
     const handleKeyDown = (e) => {
-      // Check for Cmd+K (Mac) or Ctrl+K (Windows/Linux)
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault();
         searchInputRef.current?.focus();
-        searchInputRef.current?.select(); // Select all text for easy replacement
+        searchInputRef.current?.select();
       }
-      
-      // Check for Escape key
+
       if (e.key === 'Escape') {
         e.preventDefault();
-        
-        // If search input is focused, just blur it (first Esc)
         if (document.activeElement === searchInputRef.current) {
           searchInputRef.current?.blur();
         } else {
-          // If not focused, clear the search (second Esc)
           setSearchTerm('');
           searchInputRef.current.value = '';
-          setShowRandom(false); // Also exit random mode
+          setShowRandom(false);
         }
       }
-      
-      // Check for number keys 1, 2, 3 for tab switching
+
       if (e.key === '1' && !e.metaKey && !e.ctrlKey && document.activeElement !== searchInputRef.current) {
         e.preventDefault();
         setActiveTab('links');
-        setSelectedIndex(0); // Reset selection when switching tabs
+        setSelectedIndex(0);
       }
       if (e.key === '2' && !e.metaKey && !e.ctrlKey && document.activeElement !== searchInputRef.current) {
         e.preventDefault();
@@ -315,16 +227,13 @@ export function Entries() {
         setActiveTab('arxiv');
         setSelectedIndex(0);
       }
-      
-      // Navigation keys (only when not typing in search)
+
       if (document.activeElement !== searchInputRef.current) {
-        // Get current tab's entries
         let currentEntries = [];
         if (activeTab === 'links') currentEntries = nonSpecialEntries;
         else if (activeTab === 'ml') currentEntries = mlEntries;
         else if (activeTab === 'arxiv') currentEntries = arxivEntries;
-        
-        // Arrow keys navigation
+
         if (e.key === 'ArrowDown') {
           e.preventDefault();
           setSelectedIndex(prev => Math.min(prev + 1, currentEntries.length - 1));
@@ -333,8 +242,7 @@ export function Entries() {
           e.preventDefault();
           setSelectedIndex(prev => Math.max(prev - 1, 0));
         }
-        
-        // j/l navigation (10 at a time) - YouTube style
+
         if (e.key === 'l' && !e.metaKey && !e.ctrlKey) {
           e.preventDefault();
           setSelectedIndex(prev => Math.min(prev + 10, currentEntries.length - 1));
@@ -343,8 +251,7 @@ export function Entries() {
           e.preventDefault();
           setSelectedIndex(prev => Math.max(prev - 10, 0));
         }
-        
-        // k or Enter to open link
+
         if ((e.key === 'k' || e.key === 'Enter') && selectedIndex >= 0 && selectedIndex < currentEntries.length) {
           e.preventDefault();
           const entry = currentEntries[selectedIndex];
@@ -352,26 +259,23 @@ export function Entries() {
             window.open(entry.url, '_blank');
           }
         }
-        
-        // r for random mode toggle
+
         if (e.key === 'r' && !e.metaKey && !e.ctrlKey) {
           e.preventDefault();
           setSearchTerm('');
           searchInputRef.current.value = '';
           setShowRandom(prev => !prev);
-          setSelectedIndex(0); // Reset selection
+          setSelectedIndex(0);
         }
       }
     };
-    
+
     window.addEventListener('keydown', handleKeyDown);
-    
-    // Cleanup
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeTab, selectedIndex, nonSpecialEntries, mlEntries, arxivEntries]);
-  
+
+  const isLoading = rawLinks === undefined;
+
   return (
     <div className="min-h-screen text-gray-100 flex flex-col" style={{ backgroundColor: "rgb(12, 10, 9)", backgroundAttachment: "fixed" }}>
       <div className="w-full max-w-5xl mx-auto px-6 py-16">
@@ -404,10 +308,9 @@ export function Entries() {
               )}
             </div>
           </div>
-          
+
           {/* Discovery Features */}
           <div className="max-w-2xl mx-auto mb-6">
-            {/* Suggested Searches - Dynamic and subtle */}
             {suggestedSearches.length > 0 && (
               <div className="mb-3 transition-opacity duration-500">
                 <div className="flex flex-wrap gap-1.5 items-center">
@@ -418,7 +321,7 @@ export function Entries() {
                       onClick={() => {
                         setSearchTerm(suggestion);
                         searchInputRef.current.value = suggestion;
-                        setShowRandom(false); // Exit random mode when searching
+                        setShowRandom(false);
                       }}
                       className="px-2 py-0.5 text-xs text-gray-500 hover:text-gray-300 hover:bg-[#1a1a1a] rounded transition-all animate-fadeIn"
                       style={{
@@ -432,8 +335,7 @@ export function Entries() {
                 </div>
               </div>
             )}
-            
-            {/* Discovery Options */}
+
             <div className="flex items-center justify-between">
               <div className="flex gap-3">
                 <button
@@ -449,7 +351,6 @@ export function Entries() {
                 {showRandom && (
                   <button
                     onClick={() => {
-                      // Force re-render to get new random selection
                       setShowRandom(false);
                       setTimeout(() => setShowRandom(true), 50);
                     }}
@@ -459,14 +360,14 @@ export function Entries() {
                   </button>
                 )}
               </div>
-              
+
               <p className="text-sm text-gray-500">
                 {searchTerm ? `Found ${filteredEntries.length} results` : `${displayEntries.length} total links`}
               </p>
             </div>
           </div>
         </div>
-        
+
         {isLoading ? (
           <div className="flex flex-col items-center justify-center py-16">
             <p className="text-gray-400 text-center font-medium mb-2">"{dadJoke}"</p>
@@ -479,15 +380,15 @@ export function Entries() {
                 <TabsTrigger value="ml" className="data-[state=active]:bg-[#222] data-[state=active]:text-white">ML ({mlEntries.length})</TabsTrigger>
                 <TabsTrigger value="arxiv" className="data-[state=active]:bg-[#222] data-[state=active]:text-white">Arxiv ({arxivEntries.length})</TabsTrigger>
               </TabsList>
-            
+
               <TabsContent value="links" className="space-y-0 divide-[#222]">
-                {nonSpecialEntries.length === 0 ? 
-                  <p className="text-gray-400 text-center py-8">No links found</p> : 
+                {nonSpecialEntries.length === 0 ?
+                  <p className="text-gray-400 text-center py-8">No links found</p> :
                   nonSpecialEntries.map((entry, index) => (
-                    <Entry 
-                      key={index} 
-                      title={entry.title} 
-                      created={entry.date || ''} 
+                    <Entry
+                      key={index}
+                      title={entry.title}
+                      created={entry.date || ''}
                       link={entry.url}
                       isSelected={activeTab === 'links' && selectedIndex === index}
                       onRef={el => {
@@ -499,15 +400,15 @@ export function Entries() {
                   ))
                 }
               </TabsContent>
-              
+
               <TabsContent value="ml" className="space-y-0 divide-[#222]">
-                {mlEntries.length === 0 ? 
-                  <p className="text-gray-400 text-center py-8">No ML-related content found</p> : 
+                {mlEntries.length === 0 ?
+                  <p className="text-gray-400 text-center py-8">No ML-related content found</p> :
                   mlEntries.map((entry, index) => (
-                    <Entry 
-                      key={index} 
-                      title={entry.title} 
-                      created={entry.date || ''} 
+                    <Entry
+                      key={index}
+                      title={entry.title}
+                      created={entry.date || ''}
                       link={entry.url}
                       isSelected={activeTab === 'ml' && selectedIndex === index}
                       onRef={el => {
@@ -519,15 +420,15 @@ export function Entries() {
                   ))
                 }
               </TabsContent>
-              
+
               <TabsContent value="arxiv" className="space-y-0 divide-[#222]">
-                {arxivEntries.length === 0 ? 
-                  <p className="text-gray-400 text-center py-8">No arxiv papers found</p> : 
+                {arxivEntries.length === 0 ?
+                  <p className="text-gray-400 text-center py-8">No arxiv papers found</p> :
                   arxivEntries.map((entry, index) => (
-                    <Entry 
-                      key={index} 
-                      title={entry.title} 
-                      created={entry.date || ''} 
+                    <Entry
+                      key={index}
+                      title={entry.title}
+                      created={entry.date || ''}
                       link={entry.url}
                       isSelected={activeTab === 'arxiv' && selectedIndex === index}
                       onRef={el => {

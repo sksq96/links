@@ -1,4 +1,5 @@
 import './globals.css'
+import { ConvexProvider } from './ConvexProvider'
 
 export const metadata = {
   metadataBase: new URL('https://www.shubham.lol'),
@@ -31,8 +32,9 @@ export default function RootLayout({ children }) {
       <meta name="twitter:card" content="summary_large_image" />
       <meta name="twitter:creator" content="@ishan0102" />
       <body>
-        {/* <GoogleAnalytics /> */}
-        {children}
+        <ConvexProvider>
+          {children}
+        </ConvexProvider>
       </body>
     </html>
   )
